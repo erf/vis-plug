@@ -334,18 +334,24 @@ test('outdated and update: commits behind, updates and pinned plugins', function
 	eq(v.info(), 'All plugins and themes are up to date')
 end)
 
-test('outdated: reports the plugin whose fetch failed', function()
+test('outdated: outdated, failed fetches and branches without upstream', function()
+	local b = remote('plugin', 'vis-b')
 	local conf = {
 		{ remote('plugin', 'vis-a') },
+		{ b },
+		{ remote('plugin', 'vis-c') },
 		{ remote('plugin', 'vis-pinned'), ref = 'v1' },
 	}
 	local v = load(conf, true)
 	local missing = sh_quote('file://' .. tmp .. '/missing.git')
 	git(conf[1].path, 'remote set-url origin ' .. missing)
-	git(conf[2].path, 'remote set-url origin ' .. missing)
+	git(conf[4].path, 'remote set-url origin ' .. missing)
+	push(b, 'main', 'return { v = 4 }')
+	git(conf[3].path, 'branch --unset-upstream')
 	v.run('plug-outdated')
-	assert(v.info() ~= 'All plugins and themes are up to date', v.info())
-	matches(v.message(), '^Failed %(1%)\n  vis%-a%s+git fetch failed\n$')
+	matches(v.message(), '^Outdated %(1%)\n  vis%-b%s+1 commit behind\n\n' ..
+		'Failed %(2%)\n  vis%-a%s+git fetch failed\n  vis%-c%s+no upstream branch\n\n' ..
+		'Run :plug%-update to update\n$')
 end)
 
 test('checkout: tags, branches and errors on a shallow clone', function()

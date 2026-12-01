@@ -62,8 +62,10 @@ local sh_quote = function(str)
 end
 
 -- execute a command and return result string
+-- git must never prompt for credentials: the prompt goes to the terminal vis is
+-- drawing and would hang vis, so fail right away instead
 local execute = function(command)
-	local file = io.popen(command)
+	local file = io.popen('export GIT_TERMINAL_PROMPT=0\n' .. command)
 	if not file then
 		return nil
 	end
@@ -416,13 +418,13 @@ local install_plugins = function(silent)
 	end
 end
 
--- fetch and print how many commits the branch is behind, or report a failed fetch
--- skip detached HEADs (e.g. pins to a commit or tag)
+-- fetch and print how many commits the branch is behind, or report a failed
+-- fetch or a branch without upstream; skip detached HEADs (e.g. pins to a commit or tag)
 local outdated_command = function(plug)
 	local git = git_cmd(plug)
 	return string.format('%s symbolic-ref -q HEAD >/dev/null 2>&1 || exit 0\n' ..
 		'if %s fetch --quiet 2>/dev/null; then\n' ..
-		'%s rev-list --count "HEAD..@{u}" 2>/dev/null\n' ..
+		'%s rev-list --count "HEAD..@{u}" 2>/dev/null || echo no-upstream\n' ..
 		'else echo fetch-failed; fi', git, git, git)
 end
 
@@ -436,6 +438,8 @@ local plug_outdated = function()
 		local behind = tonumber(result)
 		if result == 'fetch-failed' then
 			table.insert(failed, { plug.name, 'git fetch failed' })
+		elseif result == 'no-upstream' then
+			table.insert(failed, { plug.name, 'no upstream branch' })
 		elseif behind and behind > 0 then
 			table.insert(outdated, { plug.name, plural(behind, 'commit') .. ' behind' })
 		end
