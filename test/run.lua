@@ -335,6 +335,17 @@ test('themes: theme = file shorthand and missing theme files', function()
 	contains(message, "theme vis-nofile has no file, set theme = '{file}'")
 end)
 
+test('themes: automatic selection can be disabled', function()
+	local conf = { { remote('theme', 'vis-theme'), theme = 'mytheme' } }
+	local v = load(conf, true)
+	v.plug.auto_theme = false
+	v.on_init()
+	eq(#v.commands, 0)
+	eq(exists(conf[1].path .. '/mytheme.lua'), true)
+	v.run('plug-list')
+	contains(v.message(), 'file: mytheme')
+end)
+
 test('ref: a changed ref is applied on start', function()
 	local url = remote('plugin', 'vis-a')
 	local path = home .. '/plugins/vis-a'

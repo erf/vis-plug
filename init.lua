@@ -700,6 +700,9 @@ vis.events.subscribe(vis.events.INIT, function()
 		end
 		show(format_sections({ { 'vis-plug problems', rows } }))
 	end
+	if M.auto_theme == false then
+		return
+	end
 	for _, plug in ipairs(plugins_conf) do
 		if plug.theme and not plug.conflict and file_exists(get_file_path(plug)) then
 			vis:command('set theme ' .. plug.name .. '/' .. plug.file)

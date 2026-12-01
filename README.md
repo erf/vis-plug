@@ -67,7 +67,7 @@ local plugins = {
 	-- specify which lua file to load and a ref (commit, branch or tag) to check out
 	{ 'erf/vis-cursors', file = 'init', ref = 'main' },
 
-	-- set 'theme' to the theme file for themes; the first theme is set on INIT
+	-- set 'theme' to the theme file
 	{ 'samlwood/vis-gruvbox', theme = 'gruvbox' },
 }
 
@@ -84,7 +84,7 @@ Each plugin table can have the following options:
 - `file` - relative path to the lua file, without `.lua` (optional, defaults to `init`)
 - `ref` - check out a specific commit, branch or tag (optional). Branches and tags are cloned shallow, a commit needs a full clone. A changed `ref` is applied on start (with [install on init](#install-on-init)), by `:plug-install` and by `:plug-update`. Plugins pinned to a commit or tag are not pulled by `:plug-update`
 - `alias` - access plugins via `plug.plugins.{alias}` (optional)
-- `theme` - the theme file for themes, without `.lua`; the theme is set on the `INIT` event (optional, see [Themes](#themes))
+- `theme` - the theme file, without `.lua` (optional, see [Themes](#themes))
 
 ### Plugin names
 
@@ -121,7 +121,9 @@ local plugins = {
 }
 ```
 
-The first theme in the config table is set on the `INIT` event. vis-plug warns on start if a theme file is not found.
+By default, vis-plug selects the first installed theme in the config table on the `INIT` event. It warns about missing theme files on startup.
+
+Set `plug.auto_theme = false` in your `visrc` to install and update themes without changing the active theme. You can still select an installed theme with `:set theme`, for example `:set theme vis-acme/acme`.
 
 `theme = true, file = 'acme'` works too.
 
