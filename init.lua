@@ -150,6 +150,14 @@ local show = function(text)
 	vis:message(text .. '\n')
 end
 
+local show_result = function(text, multiline)
+	if multiline then
+		show(text)
+	else
+		vis:info(text)
+	end
+end
+
 -- e.g. '1 plugin', '2 plugins'
 local plural = function(count, word)
 	return count .. ' ' .. word .. (count == 1 and '' or 's')
@@ -393,7 +401,7 @@ local install_plugins = function(silent)
 
 	if #clones == 0 then
 		if not silent then
-			vis:info('Nothing to install')
+			return 'Nothing to install'
 		end
 		return
 	end
@@ -412,10 +420,9 @@ local install_plugins = function(silent)
 	end
 	local failed = #queued - installed
 	if failed > 0 then
-		vis:info(string.format('Installed %s, %d failed (see :plug-list)', plural(installed, 'plugin'), failed))
-	else
-		vis:info('Installed ' .. plural(installed, 'plugin'))
+		return string.format('Installed %s, %d failed (see :plug-list)', plural(installed, 'plugin'), failed)
 	end
+	return 'Installed ' .. plural(installed, 'plugin')
 end
 
 -- fetch and print how many commits the branch is behind, or report a failed
@@ -445,14 +452,13 @@ local plug_outdated = function()
 		end
 	end
 	if #outdated == 0 and #failed == 0 then
-		vis:info('All plugins and themes are up to date')
-		return
+		return 'All plugins and themes are up to date'
 	end
 	local message = format_sections({ { 'Outdated', outdated }, { 'Failed', failed } })
 	if #outdated > 0 then
 		message = message .. '\n\nRun :plug-update to update'
 	end
-	show(message)
+	return message, true
 end
 
 -- shell command to checkout the ref (if any) and pull if on a branch
@@ -491,10 +497,9 @@ local update_plugins = function()
 
 	if #updated == 0 and #failed == 0 then
 		local note = #pinned > 0 and ' (' .. #pinned .. ' pinned)' or ''
-		vis:info('All plugins and themes are up to date' .. note)
-		return
+		return 'All plugins and themes are up to date' .. note
 	end
-	show(format_sections({ { 'Updated', updated }, { 'Failed', failed }, { 'Pinned, not updated', pinned } }))
+	return format_sections({ { 'Updated', updated }, { 'Failed', failed }, { 'Pinned, not updated', pinned } }), true
 end
 
 -- require plugins (and optionally install and checkout)
@@ -503,14 +508,17 @@ M.init = function(plugins, install_on_init)
 	for_each_plugin(plug_init)
 	check_name_conflicts()
 	if install_on_init then
-		install_plugins(true)
+		local result = install_plugins(true)
+		if result then
+			vis:info(result)
+		end
 	end
 	for_each_plugin(plug_require)
 	return M
 end
 
 local command_install = function(argv, force, win, selection, range)
-	install_plugins(false)
+	vis:info(install_plugins(false))
 	return true
 end
 
@@ -538,7 +546,7 @@ local command_checkout = function(argv, force, win, selection, range)
 end
 
 local command_update = function(argv, force, win, selection, range)
-	update_plugins()
+	show_result(update_plugins())
 	return true
 end
 
@@ -618,10 +626,9 @@ local command_purge = function(argv, force, win, selection, range)
 end
 
 -- list plugins and themes as: name, source, version or status, (file)
-local command_ls = function(argv, force, win, selection, range)
+local plugin_list = function()
 	if #plugins_conf == 0 then
-		vis:info('No plugins or themes in config')
-		return true
+		return 'No plugins or themes in config'
 	end
 	local versions = run_for_installed(version_command)
 	local plugins, themes = {}, {}
@@ -631,12 +638,53 @@ local command_ls = function(argv, force, win, selection, range)
 		local file = plug.file ~= '' and 'file: ' .. plug.file or ''
 		table.insert(plug.theme and themes or plugins, { plug.name, get_short_url(plug.url), status, file })
 	end
-	show(format_sections({ { 'Plugins', plugins }, { 'Themes', themes } }))
+	return format_sections({ { 'Plugins', plugins }, { 'Themes', themes } }), true
+end
+
+local command_ls = function(argv, force, win, selection, range)
+	show_result(plugin_list())
 	return true
 end
 
 local command_outdated = function(argv, force, win, selection, range)
-	plug_outdated()
+	show_result(plug_outdated())
+	return true
+end
+
+local dashboard
+local command_dashboard = function()
+	for win in vis:windows() do
+		if win == dashboard then
+			vis.win = win
+			return true
+		end
+	end
+	if not vis:command('open') then
+		return false
+	end
+
+	local win = vis.win
+	local file = win.file
+	dashboard = win
+	local refresh = function(result)
+		local text = 'vis-plug\n\n[i] install   [c] check   [u] update all\n' ..
+			'[r] refresh   [q] close\n\n'
+		if result then
+			text = text .. result .. '\n\n'
+			vis:info('')
+		end
+		file:delete(0, file.size)
+		file:insert(0, text .. plugin_list() .. '\n')
+		file.modified = false
+		win.selection.pos = 0
+	end
+	local normal = vis.modes.NORMAL
+	win:map(normal, 'i', function() refresh(install_plugins(false)) end, 'install missing plugins')
+	win:map(normal, 'c', function() refresh(plug_outdated()) end, 'check for updates')
+	win:map(normal, 'u', function() refresh(update_plugins()) end, 'update all plugins')
+	win:map(normal, 'r', function() refresh() end, 'refresh the plugin list')
+	win:map(normal, 'q', function() vis:command('q') end, 'close vis-plug')
+	refresh()
 	return true
 end
 
@@ -651,6 +699,10 @@ end
 
 -- we store commands in a list of tables {name, func, desc}
 command_list = { {
+	name = 'plug',
+	desc = 'open the plugin manager in a split',
+	func = command_dashboard
+}, {
 	name = 'plug-list',
 	desc = 'list plugins and themes',
 	func = command_ls

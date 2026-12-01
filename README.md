@@ -129,6 +129,10 @@ The first theme in the config table is set on the `INIT` event. vis-plug warns o
 
 We support the following `vis` commands:
 
+`:plug` - open the plugin manager in a split using the current window layout. For a side-by-side split, run `:vnew`, close the empty window with `:q`, then run `:plug`.
+
+In the split, press `i` to install missing plugins, `c` to check for updates, `u` to update all plugins, `r` to refresh the list, or `q` to close it. Results appear above the plugin list. Restart vis to load installed or updated plugins.
+
 `:plug-list` - list plugins and themes
 
 `:plug-install` - install missing plugins (git clone)

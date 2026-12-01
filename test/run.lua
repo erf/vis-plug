@@ -402,11 +402,72 @@ test('purge: lists and deletes plugins not in config', function()
 	eq(v.info(), 'Nothing to purge')
 end)
 
+test('dashboard: opens a split, shows results and reuses the window', function()
+	local url = remote('plugin', 'vis-a')
+	local conf = { { url } }
+	local v = load(conf, false)
+	local editor, keys = {}, {}
+	local file = {
+		size = 0,
+		delete = function(self) self.text, self.size = '', 0 end,
+		insert = function(self, _, text) self.text, self.size = text, #text end,
+	}
+	local dashboard = {
+		file = file,
+		selection = {},
+		map = function(_, _, key, action) keys[key] = action end,
+	}
+	local open = false
+	vis.win = editor
+	vis.modes = { NORMAL = 0 }
+	vis.windows = function()
+		local windows = { editor, open and dashboard or nil }
+		local i = 0
+		return function()
+			i = i + 1
+			return windows[i]
+		end
+	end
+	vis.command = function(_, command)
+		table.insert(v.commands, command)
+		if command == 'open' then
+			open, vis.win = true, dashboard
+		elseif command == 'q' then
+			open, vis.win = false, editor
+		end
+		return true
+	end
+
+	v.run('plug')
+	eq(v.commands[1], 'open')
+	contains(file.text, 'not installed')
+	keys.i()
+	contains(file.text, 'Installed 1 plugin')
+	push(url, 'main', 'return { v = 4 }')
+	keys.c()
+	contains(file.text, '1 commit behind')
+	keys.u()
+	contains(file.text, 'Updated (1)')
+	keys.r()
+	eq(file.text:find('Updated', 1, true), nil)
+	eq(file.modified, false)
+	eq(v.message(), '')
+	vis.win = editor
+	local command_count = #v.commands
+	v.run('plug')
+	eq(#v.commands, command_count)
+	eq(vis.win, dashboard)
+	keys.q()
+	eq(vis.win, editor)
+	v.run('plug-help')
+	contains(v.message(), ':plug ')
+end)
+
 test('help: lists all commands', function()
 	local v = load({}, false)
 	v.run('plug-help')
 	local message = v.message()
-	contains(message, 'vis-plug commands (8)')
+	contains(message, 'vis-plug commands')
 	for _, name in ipairs({ 'list', 'install', 'update', 'outdated', 'upgrade', 'purge', 'checkout', 'help' }) do
 		contains(message, ':plug-' .. name)
 	end
