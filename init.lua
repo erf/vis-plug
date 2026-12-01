@@ -266,13 +266,15 @@ local git_cmd = function(plug)
 end
 
 -- shell command to shallow clone a plugin, checking out its ref if given
--- branches and tags are cloned shallow, commits fall back to a full clone
+-- branches and tags are cloned shallow, commits fall back to a full clone,
+-- as do repos on servers that don't support shallow clones
 local clone_command = function(plug)
 	local url, path = sh_quote(plug.url), sh_quote(plug.path)
 	local full = 'git clone --quiet --recurse-submodules'
 	local shallow = full .. ' --depth 1 --shallow-submodules'
 	if not plug.ref then
-		return string.format('%s %s %s 2>/dev/null', shallow, url, path)
+		return string.format('%s %s %s 2>/dev/null || %s %s %s 2>/dev/null',
+			shallow, url, path, full, url, path)
 	end
 	local ref = sh_quote(plug.ref)
 	return string.format('%s --branch %s %s %s 2>/dev/null || ' ..

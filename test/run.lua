@@ -16,8 +16,21 @@ if not os.getenv('VIS_PLUG_TEST') then
 	while arg[i - 1] do
 		i = i - 1
 	end
-	local ok = os.execute(string.format('VIS_PLUG_TEST=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 %s %s',
-		sh_quote(arg[i]), sh_quote(arg[0])))
+	-- put a git first in PATH that fails shallow clones of urls with no-shallow
+	-- in them, like a server that doesn't support shallow clones
+	local bin = io.popen('mktemp -d'):read('*l')
+	local real_git = io.popen('command -v git'):read('*l')
+	local file = assert(io.open(bin .. '/git', 'w'))
+	file:write('#!/bin/sh\n',
+		'case "$*" in *--depth*no-shallow*)\n',
+		'\techo "fatal: Server does not support shallow clients" >&2; exit 128;;\n',
+		'esac\n',
+		'exec ', sh_quote(real_git), ' "$@"\n')
+	file:close()
+	os.execute('chmod +x ' .. sh_quote(bin .. '/git'))
+	local ok = os.execute(string.format('VIS_PLUG_TEST=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PATH=%s:"$PATH" %s %s',
+		sh_quote(bin), sh_quote(arg[i]), sh_quote(arg[0])))
+	os.execute('rm -rf ' .. sh_quote(bin))
 	os.exit(ok == true or ok == 0)
 end
 
@@ -250,6 +263,21 @@ end)
 test('install: failed clones are reported', function()
 	local v = load({ { 'file://' .. tmp .. '/missing/vis-x.git' }, { remote('plugin', 'vis-a') } }, true)
 	eq(v.info(), 'Installed 1 plugin, 1 failed (see :plug-list)')
+end)
+
+test('install: full clone if the server does not support shallow clones', function()
+	local conf = {
+		{ remote('plugin', 'no-shallow-a'), alias = 'a' },
+		{ remote('plugin', 'no-shallow-b'), ref = 'v1', alias = 'b' },
+	}
+	local v = load(conf, true)
+	eq(v.info(), 'Installed 2 plugins')
+	eq(is_shallow(conf[1].path), false)
+	eq(branch(conf[1].path), 'main')
+	eq(v.plug.plugins.a.v, 3)
+	eq(is_shallow(conf[2].path), false)
+	eq(describe(conf[2].path), 'v1')
+	eq(v.plug.plugins.b.v, 1)
 end)
 
 test('init: clear error if visrc did not require vis', function()
