@@ -416,30 +416,39 @@ local install_plugins = function(silent)
 	end
 end
 
--- fetch and print how many commits the branch is behind its upstream
--- (prints nothing for pinned plugins, which have no upstream)
+-- fetch and print how many commits the branch is behind, or report a failed fetch
+-- skip detached HEADs (e.g. pins to a commit or tag)
 local outdated_command = function(plug)
 	local git = git_cmd(plug)
-	return string.format('%s fetch --quiet 2>/dev/null && %s rev-list --count "HEAD..@{u}" 2>/dev/null',
-		git, git)
+	return string.format('%s symbolic-ref -q HEAD >/dev/null 2>&1 || exit 0\n' ..
+		'if %s fetch --quiet 2>/dev/null; then\n' ..
+		'%s rev-list --count "HEAD..@{u}" 2>/dev/null\n' ..
+		'else echo fetch-failed; fi', git, git, git)
 end
 
 local plug_outdated = function()
 	vis:info('Checking for outdated plugins..')
 	vis:redraw()
 	local results = run_for_installed(outdated_command)
-	local rows = {}
+	local outdated, failed = {}, {}
 	for _, plug in ipairs(plugins_conf) do
-		local behind = tonumber(results[plug] or '')
-		if behind and behind > 0 then
-			table.insert(rows, { plug.name, plural(behind, 'commit') .. ' behind' })
+		local result = results[plug]
+		local behind = tonumber(result)
+		if result == 'fetch-failed' then
+			table.insert(failed, { plug.name, 'git fetch failed' })
+		elseif behind and behind > 0 then
+			table.insert(outdated, { plug.name, plural(behind, 'commit') .. ' behind' })
 		end
 	end
-	if #rows == 0 then
+	if #outdated == 0 and #failed == 0 then
 		vis:info('All plugins and themes are up to date')
 		return
 	end
-	show(format_sections({ { 'Outdated', rows } }) .. '\n\nRun :plug-update to update')
+	local message = format_sections({ { 'Outdated', outdated }, { 'Failed', failed } })
+	if #outdated > 0 then
+		message = message .. '\n\nRun :plug-update to update'
+	end
+	show(message)
 end
 
 -- shell command to checkout the ref (if any) and pull if on a branch
