@@ -133,9 +133,9 @@ We support the following `vis` commands:
 
 `:plug-install` - install missing plugins (git clone)
 
-`:plug-update` - update plugins (git pull) and check out their configured `ref`; plugins pinned to a commit or tag are not pulled
+`:plug-update` - update plugins (git pull) and check out their configured `ref`. The report shows newly reachable commit hashes and subjects below each changed checkout. Plugins pinned to a commit or tag are not pulled
 
-`:plug-outdated` - list plugins with updates and how many commits they are behind (git fetch)
+`:plug-outdated [name]` - fetch updates and show up to three incoming commits per plugin or theme, with a `+N more commits` line when there are more. Run `:plug-outdated vis-cursors`, for example, to fetch only that checkout and see all its incoming commits
 
 `:plug-upgrade` - upgrade vis-plug using git pull (if vis-plug was installed with git clone)
 
@@ -144,6 +144,8 @@ We support the following `vis` commands:
 `:plug-checkout {name} {commit|branch|tag}` - check out a specific version of a plugin (fetches full history if needed). If the plugin has a `ref` in the config, it is checked out again on the next start or `:plug-update`; set the `ref` to keep a version
 
 `:plug-help` - list vis-plug commands (these)
+
+The update and outdated reports open in Vis’s message window. Use `Page Down` and `Page Up` to scroll a long report.
 
 ## Tests
 

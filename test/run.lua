@@ -152,11 +152,11 @@ local remote = function(source, name)
 end
 
 -- push a new commit to a branch of a remote
-local push = function(url, branch_name, content)
+local push = function(url, branch_name, content, subject)
 	local work = tmp .. '/work/' .. next_id()
 	sh(string.format('git clone -q %s %s', sh_quote(url), sh_quote(work)))
 	git(work, 'checkout -q ' .. branch_name)
-	commit(work, 'init.lua', content, 'new')
+	commit(work, 'init.lua', content, subject or 'new')
 	git(work, 'push -q origin ' .. branch_name)
 end
 
@@ -353,13 +353,20 @@ test('outdated and update: commits behind, updates and pinned plugins', function
 	local v = load({ { a }, { remote('plugin', 'vis-c'), ref = 'v1' } }, true)
 	push(a, 'main', 'return { v = 4 }')
 	v.run('plug-outdated')
-	matches(v.message(), '^Outdated %(1%)\n  vis%-a%s+1 commit behind\n\nRun :plug%-update to update\n$')
+	matches(v.message(), '^Outdated %(1%)\n  vis%-a%s+1 commit behind\n    %x+  new\n\nRun :plug%-update to update\n$')
 	v.run('plug-update')
-	matches(v.message(), '^Updated %(1%)\n  vis%-a%s+%x+ → %x+\n\nPinned, not updated %(1%)\n  vis%-c%s+v1\n$')
+	matches(v.message(), '^Updated %(1%)\n  vis%-a%s+%x+ → %x+\n    %x+  new\n\nPinned, not updated %(1%)\n  vis%-c%s+v1\n$')
 	v.run('plug-update')
 	eq(v.info(), 'All plugins and themes are up to date (1 pinned)')
 	v.run('plug-outdated')
 	eq(v.info(), 'All plugins and themes are up to date')
+
+	local path = home .. '/plugins/vis-a'
+	push(a, 'main', 'return { v = 5 }')
+	git(path, 'config log.showSignature invalid')
+	v.run('plug-update')
+	matches(v.message(), '^Updated %(1%)\n  vis%-a%s+%x+ → %x+\n    Could not read commit log\n')
+	eq(head(path), git(path, 'rev-parse "@{u}"'))
 end)
 
 test('outdated: outdated, failed fetches and branches without upstream', function()
@@ -377,9 +384,68 @@ test('outdated: outdated, failed fetches and branches without upstream', functio
 	push(b, 'main', 'return { v = 4 }')
 	git(conf[3].path, 'branch --unset-upstream')
 	v.run('plug-outdated')
-	matches(v.message(), '^Outdated %(1%)\n  vis%-b%s+1 commit behind\n\n' ..
+	matches(v.message(), '^Outdated %(1%)\n  vis%-b%s+1 commit behind\n    %x+  new\n\n' ..
 		'Failed %(2%)\n  vis%-a%s+git fetch failed\n  vis%-c%s+no upstream branch\n\n' ..
 		'Run :plug%-update to update\n$')
+end)
+
+test('outdated: fetches and previews commits for one plugin', function()
+	local a, b = remote('plugin', 'vis-a'), remote('plugin', 'vis-b')
+	local conf = {
+		{ a },
+		{ b },
+		{ remote('plugin', 'vis-pinned'), ref = 'v1' },
+		{ 'file://' .. tmp .. '/missing/vis-x.git' },
+	}
+	local v = load(conf, true)
+	local before = head(conf[1].path)
+	local other = git(conf[2].path, 'rev-parse "@{u}"')
+	v.run('plug-outdated', { 'vis-a' })
+	eq(v.info(), 'vis-a is up to date')
+	push(a, 'main', 'return { v = 4 }', 'first change')
+	push(a, 'main', 'return { v = 5 }', 'second change')
+	push(b, 'main', 'return { v = 4 }')
+	v.run('plug-outdated', { a })
+	matches(v.message(), '^Outdated %(1%)\n  vis%-a%s+2 commits behind\n' ..
+		'    %x+  second change\n    %x+  first change\n\nRun :plug%-update to update\n$')
+	eq(head(conf[1].path), before)
+	eq(git(conf[2].path, 'rev-parse "@{u}"'), other)
+	git(conf[1].path, 'config log.showSignature invalid')
+	v.run('plug-outdated', { 'vis-a' })
+	contains(v.message(), '2 commits behind\n    Could not read commit log')
+	git(conf[1].path, 'config --unset log.showSignature')
+	git(conf[1].path, 'branch --unset-upstream')
+	v.run('plug-outdated', { 'vis-a' })
+	matches(v.message(), '^Failed %(1%)\n  vis%-a%s+no upstream branch\n$')
+	v.run('plug-outdated', { 'vis-pinned' })
+	eq(v.info(), 'No upstream branch for vis-pinned')
+	v.run('plug-outdated', { 'vis-x' })
+	eq(v.info(), 'vis-x is not installed')
+	v.run('plug-outdated', { 'unknown' })
+	eq(v.info(), 'No plugin named unknown (see :plug-list)')
+	v.run('plug-outdated', { 'vis-a', 'vis-b' })
+	eq(v.info(), 'Usage: :plug-outdated [name]')
+end)
+
+test('outdated: shows three commits per checkout with spacing and the full list by name', function()
+	local a, b = remote('plugin', 'vis-a'), remote('plugin', 'vis-b')
+	local v = load({ { a }, { b } }, true)
+	for i = 1, 6 do
+		push(a, 'main', 'return { v = ' .. (3 + i) .. ' }', 'alpha ' .. i)
+	end
+	for i = 1, 3 do
+		push(b, 'main', 'return { v = ' .. (3 + i) .. ' }', 'beta ' .. i)
+	end
+	v.run('plug-outdated')
+	matches(v.message(), '^Outdated %(2%)\n  vis%-a%s+6 commits behind\n' ..
+		'    %x+  alpha 6\n    %x+  alpha 5\n    %x+  alpha 4\n' ..
+		'    %+3 more commits\n\n  vis%-b%s+3 commits behind\n' ..
+		'    %x+  beta 3\n    %x+  beta 2\n    %x+  beta 1\n' ..
+		'\nRun :plug%-update to update\n$')
+	v.run('plug-outdated', { 'vis-a' })
+	matches(v.message(), '^Outdated %(1%)\n  vis%-a%s+6 commits behind\n' ..
+		'    %x+  alpha 6\n    %x+  alpha 5\n    %x+  alpha 4\n    %x+  alpha 3\n    %x+  alpha 2\n    %x+  alpha 1\n' ..
+		'\nRun :plug%-update to update\n$')
 end)
 
 test('checkout: tags, branches and errors on a shallow clone', function()

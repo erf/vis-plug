@@ -118,7 +118,8 @@ end
 
 -- format sections {title, rows} as 'Title (count)' followed by the rows; columns
 -- line up across sections, sections are separated by a blank line and empty
--- sections are skipped
+-- sections are skipped. Optional row.details goes under the row and leaves a
+-- blank line before the next row.
 local format_sections = function(sections)
 	local all = {}
 	for _, section in ipairs(sections) do
@@ -135,9 +136,15 @@ local format_sections = function(sections)
 				table.insert(out, '')
 			end
 			table.insert(out, title .. ' (' .. #rows .. ')')
-			for _ = 1, #rows do
+			for index, row in ipairs(rows) do
 				i = i + 1
 				table.insert(out, lines[i])
+				if row.details then
+					table.insert(out, '    ' .. row.details:gsub('\n', '\n    '))
+					if index < #rows then
+						table.insert(out, '')
+					end
+				end
 			end
 		end
 	end
@@ -420,34 +427,67 @@ local install_plugins = function(silent)
 	end
 end
 
--- fetch and print how many commits the branch is behind, or report a failed
--- fetch or a branch without upstream; skip detached HEADs (e.g. pins to a commit or tag)
+-- fetch and print the count and revision range for incoming commits
+-- use the same hashes for the count and log, even if a ref moves between them
 local outdated_command = function(plug)
 	local git = git_cmd(plug)
-	return string.format('%s symbolic-ref -q HEAD >/dev/null 2>&1 || exit 0\n' ..
-		'if %s fetch --quiet 2>/dev/null; then\n' ..
-		'%s rev-list --count "HEAD..@{u}" 2>/dev/null || echo no-upstream\n' ..
-		'else echo fetch-failed; fi', git, git, git)
+	return string.format('%s symbolic-ref -q HEAD >/dev/null 2>&1 || exit $?\n' ..
+		'%s fetch --quiet 2>/dev/null || { echo fetch-failed; exit 0; }\n' ..
+		'revs=$(%s rev-parse HEAD "@{u}" 2>/dev/null) || { echo no-upstream; exit 0; }\n' ..
+		'set -- $revs\n' ..
+		'count=$(%s rev-list --count "$1..$2" 2>/dev/null) || { echo count-failed; exit 0; }\n' ..
+		'echo "$count:$1..$2"', git, git, git, git)
 end
 
-local plug_outdated = function()
+local preview_limit = 3
+
+local commit_log = function(plug, range, summary_total)
+	local more = summary_total and summary_total - preview_limit or 0
+	local limit = more > 0 and ' --max-count=' .. preview_limit or ''
+	local log, ok = execute(git_cmd(plug) .. ' --no-pager log --no-color --no-show-signature --format="%h  %s"' ..
+		limit .. ' ' .. sh_quote(range) .. ' -- 2>/dev/null')
+	if not ok then
+		return 'Could not read commit log'
+	end
+	if more > 0 and log ~= '' then
+		log = log .. '\n+' .. plural(more, 'more commit')
+	end
+	return log ~= '' and log or nil
+end
+
+local plug_outdated = function(selected)
 	vis:info('Checking for outdated plugins..')
 	vis:redraw()
-	local results = run_for_installed(outdated_command)
+	local results
+	if selected then
+		local result, ok, _, code = execute(outdated_command(selected))
+		if not ok then
+			vis:info(code == 1 and 'No upstream branch for ' .. selected.name
+				or 'Could not check updates for ' .. selected.name)
+			return
+		end
+		results = { [selected] = result }
+	else
+		results = run_for_installed(outdated_command)
+	end
 	local outdated, failed = {}, {}
 	for _, plug in ipairs(plugins_conf) do
 		local result = results[plug]
-		local behind = tonumber(result)
+		local count, range = (result or ''):match('^(%d+):(%x+%.%.%x+)$')
+		local behind = tonumber(count)
 		if result == 'fetch-failed' then
 			table.insert(failed, { plug.name, 'git fetch failed' })
 		elseif result == 'no-upstream' then
 			table.insert(failed, { plug.name, 'no upstream branch' })
+		elseif result == 'count-failed' then
+			table.insert(failed, { plug.name, 'could not count incoming commits' })
 		elseif behind and behind > 0 then
-			table.insert(outdated, { plug.name, plural(behind, 'commit') .. ' behind' })
+			table.insert(outdated, { plug.name, plural(behind, 'commit') .. ' behind',
+				details = commit_log(plug, range, not selected and behind or nil) })
 		end
 	end
 	if #outdated == 0 and #failed == 0 then
-		vis:info('All plugins and themes are up to date')
+		vis:info(selected and selected.name .. ' is up to date' or 'All plugins and themes are up to date')
 		return
 	end
 	local message = format_sections({ { 'Outdated', outdated }, { 'Failed', failed } })
@@ -485,7 +525,8 @@ local update_plugins = function()
 		if state == 'failed' then
 			table.insert(failed, { plug.name, get_short_url(plug.url) })
 		elseif state and before ~= after then
-			table.insert(updated, { plug.name, before:sub(1, 7) .. ' → ' .. after:sub(1, 7) })
+			table.insert(updated, { plug.name, before:sub(1, 7) .. ' → ' .. after:sub(1, 7),
+				details = before ~= '' and after ~= '' and commit_log(plug, before .. '..' .. after) })
 		elseif state == 'pinned' then
 			table.insert(pinned, { plug.name, version })
 		end
@@ -638,7 +679,28 @@ local command_ls = function(argv, force, win, selection, range)
 end
 
 local command_outdated = function(argv, force, win, selection, range)
-	plug_outdated()
+	local name = argv[1]
+	local plug
+	if argv[2] then
+		vis:info('Usage: :plug-outdated [name]')
+		return true
+	end
+	if name then
+		plug = get_plug_by_name(name)
+		if not plug then
+			vis:info('No plugin named ' .. name .. ' (see :plug-list)')
+			return true
+		end
+		if plug.conflict then
+			vis:info(plug.name .. ' was skipped because of a name conflict')
+			return true
+		end
+		if not file_exists(plug.path) then
+			vis:info(plug.name .. ' is not installed')
+			return true
+		end
+	end
+	plug_outdated(plug)
 	return true
 end
 
@@ -662,11 +724,11 @@ command_list = { {
 	func = command_install
 }, {
 	name = 'plug-update',
-	desc = 'update plugins (git pull)',
+	desc = 'update plugins (git pull) and show applied commits',
 	func = command_update
 }, {
 	name = 'plug-outdated',
-	desc = 'list plugins with updates (git fetch)',
+	desc = 'show up to ' .. preview_limit .. ' incoming commits per plugin, [name] shows all',
 	func = command_outdated
 }, {
 	name = 'plug-upgrade',
